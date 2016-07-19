@@ -86,7 +86,7 @@ another option is of course to just ignore the app-db all together in that case,
 (register-sub
  :todos
   (fn [db [_ conn]]
-    (q conn '[:find ?e
+    (posh/q conn '[:find ?e
               :where [?e :todo/title]])))
 
 
@@ -136,7 +136,7 @@ In that case, dynamic subscriptions come to the rescue.
      ::active-entity
      (fn [db _  [eid]]
        (let [conn (:ds @db)]
-         (pull conn '[*] eid))))
+         (posh/pull conn '[*] eid))))
 
 
     (register-handler
