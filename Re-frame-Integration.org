@@ -1,5 +1,14 @@
 * Re-frame your Posh
 
+Warning! This is based on posh version
+                 [posh                                  "0.3.5"]
+                 [datascript                           "0.15.0"]
+                 [re-frame                              "0.7.0"]
+
+
+the latest versions of both posh and re-frame will not work exactly the same.
+
+
 * What you need
 First things first make sure you've got what you need
 
