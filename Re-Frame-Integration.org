@@ -18,7 +18,7 @@ First things first make sure you've got what you need
 setup your conn the normal way
 
 #+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
-    (def schema {:node/children {:db/valueType :db.type/ref
+    (def schema {:project/todos  {:db/valueType :db.type/ref
                                   :db/cardinality :db.cardinality/many}})
      (defonce conn (d/create-conn schema))
       (posh! conn)
@@ -30,18 +30,20 @@ setup your conn the normal way
 
 #+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
  (register-handler
- ::init-ds
+ ::add-conn
  (fn [db [_ conn]]
    (assoc db :ds  conn)))
 
 
-(dispatch [::init-ds conn])
+(dispatch [::add-conn conn])
         
 #+END_SRC
+
+Now you've got a posh'd connection accessible in all your subscriptions
+
 *  Subscriptions
 
-Since posh returns a reaction -- just like re-frame, this one is a freebie
-
+Posh's queries and pull's return reactions, so you can just return them wherever you'd otherwise return a reaction
 
 as an example, here is a subscription that just returns the value of the whole app-db the standard re-frame way, and a subscription using posh's q to give you the full value of all the entities in your db
 
@@ -69,9 +71,6 @@ as an example, here is a subscription that just returns the value of the whole a
 ** What you could, but probably don't want to do
 
 another option is of course to just ignore the app-db all together in that case, if all you wanted was the "appearance" of re-frame, you could just pass the conn in as an argument to your subscriptions
-
-the problem here is of course that you'd both have to pass conn around throughout your app. 
-
 
 
 
@@ -115,43 +114,45 @@ the problem here is of course that you'd both have to pass conn around throughou
                   (.getElementById js/document "app")))
 
 #+END_SRC
-** Re-frame's dynamic subscription
+* Re-frame's dynamic subscription
 
 Another thing to be aware of is that re-frame subscriptions can take a 2nd argument, a vector of signals which will cause the reaction to re-render whenever they change.
 
+So, let's say you wanted to display a given entity, based on some value in your app-d, and you want to use posh's pull.  You want to pull a different entity whenever that external value changes, but in the case where some attribute of the entity changes while you're still viewing it, you want that change to be reflected as well.
 
+In that case, dynamic subscriptions come to the rescue.  
 
 
 #+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
             
 
     (register-sub
-    ::nonds-entity-cursor
+    ::position
     (fn [db]
-      (reaction (:nonds-entity-cursor @db 0))))
+      (reaction (:position @db 0))))
 
 
     (register-sub
-     :active-entity
+     ::active-entity
      (fn [db _  [eid]]
        (let [conn (:ds @db)]
          (pull conn '[*] eid))))
 
 
     (register-handler
-     ::inc-nonds-cursor
+     ::inc-position
      (fn [db]
-       (update db :nonds-entity-cursor inc)))
+       (update db :position inc)))
 
 
     (fn dynamic-example []
-      (let [id (subscribe [::nonds-entity-cursor])
+      (let [id (subscribe [::position])
             entity (subscribe [::active-entity] [id])]
         (fn []
           [:div
            [:h1 "These are all the attributes for the entity with id of:" @id]
            [:div (pr-str @entity)]
-           [:button {:on-click #(dispatch [::inc-nonds-cursor])}
+           [:button {:on-click #(dispatch [::inc-position])}
             "Change value in app-db"]
            
            [:button {:on-click #(dispatch [::transact 
@@ -160,6 +161,10 @@ Another thing to be aware of is that re-frame subscriptions can take a 2nd argum
             "Transact something to the posh'd conn"]])))
 
 #+END_SRC
+
+Notice, in a dynamic subscription, you don't deref anything in the second argument vector.  You're passing in a reaction, but re-frame magic is derefing it for you and only updating when the value changes. 
+
+
 *  Transactions
 One of the really nice things about re-frame (to me at least) is how it directs you towards splitting up the logic of your application into views, handlers, and subscriptions.  
 
