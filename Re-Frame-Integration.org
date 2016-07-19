@@ -1,0 +1,248 @@
+
+* What you need
+First things first make sure you've got what you need
+
+#+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
+    (ns posh-re-frame
+      (:require
+       [reagent.core :as reagent]
+       [re-frame.core :refer [subscribe dispatch register-handler register-sub]]
+       [posh.core :refer [posh!] :as posh]
+       [datascript.core :as d])
+      (:require-macros
+      [reagent.ratom :refer [reaction]]))
+
+#+END_SRC
+* Define the conn
+
+setup your conn the normal way
+
+#+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
+    (def schema {:node/children {:db/valueType :db.type/ref
+                                  :db/cardinality :db.cardinality/many}})
+     (defonce conn (d/create-conn schema))
+      (posh! conn)
+     
+
+        
+#+END_SRC
+** dispatch it into your appdb
+
+#+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
+ (register-handler
+ ::init-ds
+ (fn [db [_ conn]]
+   (assoc db :ds  conn)))
+
+
+(dispatch [::init-ds conn])
+        
+#+END_SRC
+*  Subscriptions
+
+Since posh returns a reaction -- just like re-frame, this one is a freebie
+
+
+as an example, here is a subscription that just returns the value of the whole app-db the standard re-frame way, and a subscription using posh's q to give you the full value of all the entities in your db
+
+
+#+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
+  (register-sub
+ ::all
+ (fn [db]
+   (reaction @db)))
+
+
+(register-sub
+ ::all-ents
+ (fn [db]
+   (let [conn (:ds @db)]
+     (posh/q conn '[:find (pull ?e [*])
+                     :where  [?e]]))))
+
+
+
+        
+#+END_SRC
+
+
+** What you could, but probably don't want to do
+
+another option is of course to just ignore the app-db all together in that case, if all you wanted was the "appearance" of re-frame, you could just pass the conn in as an argument to your subscriptions
+
+the problem here is of course that you'd both have to pass conn around throughout your app. 
+
+
+
+
+
+#+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
+        
+(register-sub
+ :e
+ (fn [_ [_ conn eid]]
+   (posh/pull conn '[*] eid)))
+
+
+(register-sub
+ :todos
+  (fn [db [_ conn]]
+    (q conn '[:find ?e
+              :where [?e :todo/title]])))
+
+
+
+;; if you take that route, don't forget that values passed around the app should be passed down as far as they get used, 
+;;THROUGH the inner function as well!
+
+(defn todo [conn eid]
+  (let [todo (subscribe [:e conn eid])]
+    (fn []
+      [:div (pr-str @todo)])))
+
+(defn project [conn]
+  (let [all (subscribe [:todos conn])]
+    (fn [conn]
+      [:div
+       (for [[n] @all]
+         [todo conn n])])))
+
+
+;; and at the top of the project you just add the conn in.
+
+(defn mount-root []
+  (reagent/render [project conn]
+                  (.getElementById js/document "app")))
+
+#+END_SRC
+** Re-frame's dynamic subscription
+
+Another thing to be aware of is that re-frame subscriptions can take a 2nd argument, a vector of signals which will cause the reaction to re-render whenever they change.
+
+
+
+
+#+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
+            
+
+    (register-sub
+    ::nonds-entity-cursor
+    (fn [db]
+      (reaction (:nonds-entity-cursor @db 0))))
+
+
+    (register-sub
+     :active-entity
+     (fn [db _  [eid]]
+       (let [conn (:ds @db)]
+         (pull conn '[*] eid))))
+
+
+    (register-handler
+     ::inc-nonds-cursor
+     (fn [db]
+       (update db :nonds-entity-cursor inc)))
+
+
+    (fn dynamic-example []
+      (let [id (subscribe [::nonds-entity-cursor])
+            entity (subscribe [::active-entity] [id])]
+        (fn []
+          [:div
+           [:h1 "These are all the attributes for the entity with id of:" @id]
+           [:div (pr-str @entity)]
+           [:button {:on-click #(dispatch [::inc-nonds-cursor])}
+            "Change value in app-db"]
+           
+           [:button {:on-click #(dispatch [::transact 
+                                           [{:db/id @id 
+                                             :text "This just got added"}]])}
+            "Transact something to the posh'd conn"]])))
+
+#+END_SRC
+*  Transactions
+One of the really nice things about re-frame (to me at least) is how it directs you towards splitting up the logic of your application into views, handlers, and subscriptions.  
+
+If you want to abandon this path, and have plain posh queries and datascript transactions all over the place, that's cool.  But personally, I like re-frame's  dispatch and I plan on continuing to use it.
+
+
+Now, what I left out earlier is that, should you choose, there is nothing to prevent you from using multiple datascript db's in a single application.  After all, it is possible to query multiple databases in a single query, both in datascript and datomic. 
+
+So that said, here is a wrapper for datascript's transact (posh's transact returns a [:span] tag, and as seen above, we're listening for datascript transaction results so you can't have that.
+
+
+
+
+
+#+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
+
+    (register-handler
+     ::transact
+     (fn [db [_ transaction & {:keys [ds-id] :or {ds-id :ds}}]]
+       (let [conn (get db ds-id)]
+         (d/transact! conn transaction)
+         db)))
+
+
+    ;usage
+
+    (dispatch [::transact [{:db/id 1 :name "Hello everyone"}]])
+
+    ;hypothical usage with multiple databases -- but please don't actually do it this way
+
+    (dispatch [::transact [{:db/id 1 :name "I'm going to a specific datascript db"}]
+                   {:ds-id :dbConor}])
+
+               
+#+END_SRC
+
+* some hacky things with persistence
+
+
+One of the big caveats to this approach is, since you've got an atom inside an atom, you're going to have to be a little cautious whenever you're serializing your app-state
+
+For instance, if you want to persist your app in local storage, you can't just do a straight pr-str
+
+1. Make sure you deref and pr-str your database connection from within the app-db whenever you're trying to persist
+
+2. You're going to want to reload the value of the db into the conn that is part of the current app-db, since this is what is posh'd
+
+
+#+BEGIN_SRC clojure :tangle ../generated/project.clj :noweb yes
+(defn store! [k v]
+  (js/localStorage.setItem k v))
+
+(defn load! [k]
+  (js/localStorage.getItem k))
+
+
+
+(defn save-app-to [k db]
+  (->> (transform [:ds] #(pr-str @%) db)
+       pr-str
+       (store! k))
+  db)
+
+;; here, I'm saving the state of the whole app whenever the conn changes
+
+(d/listen! conn :persistence
+           (fn [tx-report]
+             (when-let [db (:db-after tx-report)]
+               (js/setTimeout #(save-app-to "app-db" @app-db) 0))))
+
+
+(cljs.reader/register-tag-parser!  "datascript/DB"  datascript.db/db-from-reader)
+(cljs.reader/register-tag-parser!  "datascript/Datom"  datascript.db/datom-from-reader)
+
+
+(if-let [db (load! "app-db")]
+  (->>  db
+   cljs.reader/read-string
+   :ds
+   cljs.reader/read-string
+   (d/reset-conn! conn))
+  (d/transact! conn default-transaction))
+  
+;; I'm not using the whole app yet though, just reseting the conn (passed to my app-db above) to be the value of whatever was in the :ds 
+
+#+END_SRC
