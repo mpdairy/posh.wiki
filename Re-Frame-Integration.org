@@ -218,7 +218,7 @@ For instance, if you want to persist your app in local storage, you can't just d
 
 
 (defn save-app-to [k db]
-  (->> (transform [:ds] #(pr-str @%) db)
+  (->> (update db :ds #(pr-str @%))
        pr-str
        (store! k))
   db)
